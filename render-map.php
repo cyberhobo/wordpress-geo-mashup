@@ -488,9 +488,10 @@ class GeoMashupRenderMap {
 	private static function add_term_properties( &$map_data ) {
 		global $geo_mashup_options;
 
-		// Ignore if term properties are already set (allow test data override)
-		if ( isset( $map_data['term_properties'] ) )
-			return;
+		// Term data is always built here from the database. It must never
+		// come from the request or a shortcode, since term names and labels
+		// are written into the page as text by taxonomy.js.
+		unset( $map_data['term_properties'], $map_data['check_all_label'] );
 
 		$term_properties = array();
 
@@ -520,7 +521,11 @@ class GeoMashupRenderMap {
 						
 						$term_id = $term->term_id;
 						$term_properties[$include_taxonomy]['terms'][$term_id] = array(
-							'name' => esc_js( $term->name ),
+							// WordPress stores some characters (like &) in term
+							// names as HTML entities. taxonomy.js writes names
+							// as text, so send the plain name; json_encode()
+							// below makes it safe for the inline script.
+							'name' => html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ),
 							'parent_id' => $parent_id,
 						);
 
@@ -571,7 +576,9 @@ class GeoMashupRenderMap {
 		self::add_term_properties( $map_data );
 
 		// Store the properties for use by the template tag GeoMashupRenderMap::map_script
-		self::$map_data = json_encode( $map_data );
+		// The JSON is printed inside an inline script, so keep markup and
+		// entity characters escaped.
+		self::$map_data = json_encode( $map_data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
 
 		// Load the template
 		status_header ( 200 );

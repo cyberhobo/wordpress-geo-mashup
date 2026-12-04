@@ -1037,7 +1037,9 @@ class GeoMashup {
 		// These are always computed server side below - a request (or a
 		// malicious shortcode attribute) must never be able to supply them,
 		// since they end up in JavaScript as trusted URLs.
-		foreach ( array( 'ajaxurl', 'siteurl', 'url_path', 'template_url_path', 'custom_url_path' ) as $reserved_key ) {
+		// The same goes for term data, which is built from the database
+		// when the map frame renders.
+		foreach ( array( 'ajaxurl', 'siteurl', 'url_path', 'template_url_path', 'custom_url_path', 'term_properties', 'check_all_label' ) as $reserved_key ) {
 			unset( $query[ $reserved_key ] );
 		}
 
@@ -1268,7 +1270,9 @@ class GeoMashup {
 		}
 
 		if ( !empty( $query ) ) {
-			$home_url = htmlspecialchars( add_query_arg( $query, $home_url ) );
+			// add_query_arg() does not encode values, so a value containing
+			// & or = would otherwise add parameters to the URL.
+			$home_url = htmlspecialchars( add_query_arg( urlencode_deep( $query ), $home_url ) );
 		}
 
 		return $home_url;

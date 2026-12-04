@@ -756,7 +756,136 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 			'load_kml=' . rawurlencode( 'https://example.com/trails.kml' )
 		);
 
-		$this->assertStringContainsString( 'load_kml=https://example.com/trails.kml', $content );
+		// The value is URL-encoded in the iframe URL.
+		$this->assertStringContainsString( 'load_kml=' . urlencode( 'https://example.com/trails.kml' ), $content );
+	}
+
+	/**
+	 * A KML URL with its own query string is vetted separately, so it must
+	 * survive the check that drops query string syntax from other values,
+	 * and arrive intact as a single encoded parameter.
+	 */
+	function test_query_string_load_kml_keeps_its_own_query() {
+		$kml_url = 'https://example.com/kml.php?id=1&v=2';
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'load_kml=' . rawurlencode( $kml_url )
+		);
+
+		$this->assertStringContainsString( 'load_kml=' . urlencode( $kml_url ), $content );
+		$this->assertStringNotContainsString( '&amp;v=2', $content );
+	}
+
+	/**
+	 * Security: whitelisted query string values are percent-decoded and copied
+	 * into the map iframe URL, so a value carrying &, = or [ ] could add
+	 * parameters to the frame request (a second map_data_key forcing the
+	 * frame to rebuild from the request, plus term_properties holding markup
+	 * that the term legend wrote into the page).
+	 */
+	function test_query_string_value_cannot_inject_frame_parameters() {
+		$carrier = 'auto&map_data_key=INVALIDKEY&map_content=global'
+			. '&term_properties[category][label]=Places'
+			. '&term_properties[category][terms][2][name]=<img src=x onerror=alert(1)>';
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'zoom=' . rawurlencode( $carrier ) . '&height=' . rawurlencode( '300&check_all_label=<b>x</b>' )
+		);
+
+		$this->assertStringContainsString( '<iframe', $content );
+		$this->assertStringNotContainsString( 'INVALIDKEY', $content );
+		$this->assertStringNotContainsString( 'term_properties', $content );
+		$this->assertStringNotContainsString( 'check_all_label', $content );
+		$this->assertStringNotContainsString( 'onerror', $content );
+		$this->assertSame( 1, substr_count( $content, 'map_data_key=' ) );
+	}
+
+	/**
+	 * Array values (zoom[]=...) are not valid for any whitelisted parameter.
+	 */
+	function test_query_string_array_value_is_dropped() {
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'zoom[term_properties]=x'
+		);
+
+		$this->assertStringContainsString( '<iframe', $content );
+		$this->assertStringNotContainsString( 'zoom', $content );
+	}
+
+	/**
+	 * Plain whitelisted values must still reach the map iframe.
+	 */
+	function test_query_string_plain_value_is_kept() {
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'zoom=7'
+		);
+
+		$this->assertStringContainsString( 'zoom=7', $content );
+	}
+
+	/**
+	 * Security: build_home_url() must URL-encode values, so a value can never
+	 * add parameters to the URL it builds.
+	 */
+	function test_build_home_url_encodes_values() {
+		$url = GeoMashup::build_home_url( array( 'zoom' => 'auto&map_data_key=x&a[b]=c' ) );
+		$url_parts = parse_url( htmlspecialchars_decode( $url ) );
+		$parsed_args = wp_parse_args( $url_parts['query'] );
+
+		$this->assertSame( array( 'zoom' => 'auto&map_data_key=x&a[b]=c' ), array_diff_key( $parsed_args, array( 'lang' => 1 ) ) );
+	}
+
+	/**
+	 * Security: term data is built from the database, so build_map_data()
+	 * must drop any supplied by a request or shortcode.
+	 */
+	function test_build_map_data_strips_term_data() {
+		$map_data = GeoMashup::build_map_data( array(
+			'map_content' => 'global',
+			'load_empty_map' => 'true',
+			'term_properties' => array( 'category' => array( 'label' => '<b>x</b>', 'terms' => array() ) ),
+			'check_all_label' => '<img src=x onerror=alert(1)>',
+		) );
+
+		$this->assertNotWPError( $map_data );
+		$this->assertArrayNotHasKey( 'term_properties', $map_data );
+		$this->assertArrayNotHasKey( 'check_all_label', $map_data );
+	}
+
+	/**
+	 * Security: the frame rebuilds its map data from $_GET when no cached
+	 * data is found, so supplied term data must be replaced with term data
+	 * built from the database. Term names are sent as plain text, since
+	 * taxonomy.js writes them with .text().
+	 */
+	function test_add_term_properties_ignores_supplied_term_data() {
+		require_once GEO_MASHUP_DIR_PATH . '/render-map.php';
+
+		$term = self::factory()->category->create_and_get( array( 'name' => 'Tom\'s & Co' ) );
+
+		$map_data = array(
+			'map_content' => 'global',
+			'include_taxonomies' => array( 'category' ),
+			'term_properties' => array(
+				'category' => array(
+					'label' => 'Places',
+					'terms' => array( $term->term_id => array( 'name' => '<img src=x onerror=alert(1)>' ) ),
+				),
+			),
+			'check_all_label' => '<img src=x onerror=alert(1)>',
+		);
+
+		$method = new ReflectionMethod( 'GeoMashupRenderMap', 'add_term_properties' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+		$method->invokeArgs( null, array( &$map_data ) );
+
+		$this->assertSame( 'Check/Uncheck All', $map_data['check_all_label'] );
+		$this->assertSame( get_taxonomy( 'category' )->label, $map_data['term_properties']['category']['label'] );
+		$this->assertSame( "Tom's & Co", $map_data['term_properties']['category']['terms'][ $term->term_id ]['name'] );
 	}
 
 	/**
