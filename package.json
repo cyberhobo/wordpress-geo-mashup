@@ -46,6 +46,7 @@
     "build:js:full": "cpx \"js/**/*.js\" dist/js",
     "build:media": "cpx \"images/**\" dist/images",
     "postbuild": "composer install",
+    "package:rc": "tools/package-rc.sh",
     "deploy": "pnpm run deploy:checkout && pnpm run deploy:copy && pnpm run deploy:update",
     "deploy:checkout": "svn checkout http://plugins.svn.wordpress.org/geo-mashup/trunk deploy",
     "deploy:copy": "rm -rf \"deploy/*.*\" && cpx \"dist/**\" deploy",
