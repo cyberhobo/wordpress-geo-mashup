@@ -1930,13 +1930,15 @@ class GeoMashup {
 			$values = array();
 			foreach( $fields as $field ) {
 				if ( isset( $location[ $field ] ) ) {
-					$values[] = $location[ $field ];
+					$values[] = esc_html( $location[ $field ] );
 				} else if ( 'country_name' === $field ) {
-					$values[] = GeoMashupDB::get_administrative_name( $location['country_code'] );
+					$values[] = esc_html( GeoMashupDB::get_administrative_name( $location['country_code'] ) );
 				} else if ( 'admin_name' === $field ) {
-					$values[] = GeoMashupDB::get_administrative_name(
-						$location['country_code'],
-						$location['admin_code']
+					$values[] = esc_html(
+						GeoMashupDB::get_administrative_name(
+							$location['country_code'],
+							$location['admin_code']
+						)
 					);
 				} else {
 					$values[] = '';

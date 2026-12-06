@@ -1126,6 +1126,68 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 		wp_reset_postdata();
 	}
 
+	function test_location_info_escapes_field_values() {
+		$post_id = $this->factory->post->create( array(
+			'post_content' => '[geo_mashup_location_info fields="address,locality_name"]',
+		) );
+		$payload = '<img src=x onerror=alert(document.cookie)>';
+		$location = $this->get_nv_test_location();
+		$location->address = $payload;
+		$location->locality_name = '"><script>alert(1)</script>';
+		GeoMashupDB::set_object_location( 'post', $post_id, $location, false );
+
+		$info = GeoMashup::location_info( array( 'object_name' => 'post', 'object_id' => $post_id ) );
+		$this->assertStringNotContainsString( '<img', $info );
+		$this->assertStringNotContainsString( '<script', $info );
+		$this->assertStringContainsString( '&lt;img src=x onerror=alert(document.cookie)&gt;', $info );
+
+		$test_query = new WP_Query( array( 'p' => $post_id ) );
+		$test_query->the_post();
+		$content = apply_filters( 'the_content', get_the_content() );
+		wp_reset_postdata();
+		$this->assertStringNotContainsString( $payload, $content );
+		$this->assertStringNotContainsString( '<script', $content );
+	}
+
+	function test_save_location_shortcode_attributes_are_sanitized() {
+		$other_post_id = $this->factory->post->create();
+		$other_location_id = GeoMashupDB::set_object_location( 'post', $other_post_id, $this->get_nv_test_location(), false );
+		$this->assertIsNumeric( $other_location_id );
+
+		// Saving as a user without kses filtering, as XML-RPC does when kses runs after the
+		// inline location is extracted.
+		$post_id = $this->factory->post->create( array(
+			'post_content' => '[geo_mashup_save_location lat="1.5" lng="2.5"' .
+				' address="<img src=x onerror=alert(document.cookie)>"' .
+				' saved_name="<b onmouseover=alert(1)>Spot</b>"' .
+				' country_code="us<x>" id="' . $other_location_id . '" set_null="address"]Body',
+		) );
+
+		$this->assertEquals( 'Body', get_post( $post_id )->post_content );
+		$location = GeoMashupDB::get_object_location( 'post', $post_id );
+		$this->assertNotEmpty( $location );
+		$this->assertNotEquals( $other_location_id, $location->id );
+		$this->assertEqualsWithDelta( 1.5, $location->lat, self::DELTA );
+		$this->assertEqualsWithDelta( 2.5, $location->lng, self::DELTA );
+		$this->assertStringNotContainsString( '<', (string) $location->address );
+		$this->assertStringNotContainsString( '<', $location->saved_name );
+		$this->assertEquals( 'Spot', $location->saved_name );
+		$this->assertEquals( 'US', $location->country_code );
+
+		$other_location = GeoMashupDB::get_object_location( 'post', $other_post_id );
+		$this->assertEqualsWithDelta( 40, $other_location->lat, self::DELTA );
+		$this->assertEmpty( $other_location->saved_name );
+	}
+
+	function test_save_location_shortcode_requires_numeric_coordinates() {
+		$post_id = $this->factory->post->create( array(
+			'post_content' => '[geo_mashup_save_location lat="1.5" lng="abc"]Body',
+		) );
+
+		$this->assertEmpty( GeoMashupDB::get_object_location( 'post', $post_id ) );
+		$this->assertStringContainsString( 'geo_mashup_save_location', get_post( $post_id )->post_content );
+	}
+
 	/**
 	 * issue 629
 	 */
