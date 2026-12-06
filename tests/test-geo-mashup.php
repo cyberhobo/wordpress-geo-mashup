@@ -492,7 +492,72 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 
 		$this->assertStringContainsString( '<iframe', $content );
 		$this->assertStringNotContainsString( 'onload="alert', $content );
-		$this->assertStringContainsString( esc_attr( $malicious_name ), $content );
+		$this->assertStringNotContainsString( '&quot;', $content );
+		$this->assertStringContainsString( '<iframe name="xonloadalertdocumentdomain"', $content );
+	}
+
+	/**
+	 * Security: the map name reaches the map frame's JavaScript, which uses
+	 * it in element ids and in the visible list markup, so only identifier
+	 * characters may remain.
+	 *
+	 * @dataProvider provide_map_names
+	 */
+	function test_sanitize_map_name( $name, $expected ) {
+		$this->assertSame( $expected, GeoMashup::sanitize_map_name( $name ) );
+	}
+
+	function provide_map_names() {
+		return array(
+			'default name' => array( 'gm-map-1', 'gm-map-1' ),
+			'underscores' => array( 'my_map_2', 'my_map_2' ),
+			'event handler payload' => array( '" autofocus onfocus="alert(1)', 'autofocusonfocusalert1' ),
+			'single quote breakout' => array( "x'];alert(1);//", 'xalert1' ),
+			'only unsafe characters' => array( '"<>\'', '' ),
+			'array' => array( array( 'x' ), '' ),
+		);
+	}
+
+	function test_map_name_falls_back_when_nothing_safe_remains() {
+		$html = GeoMashup::map( array( 'load_empty_map' => 'true', 'name' => '"\'<>' ) );
+		$this->assertMatchesRegularExpression( '/<iframe name="gm-map-\d+"/', $html );
+	}
+
+	function test_build_map_data_sanitizes_name() {
+		$map_data = GeoMashup::build_map_data( array(
+			'map_content' => 'global',
+			'load_empty_map' => 'true',
+			'name' => '" autofocus onfocus="alert(1)',
+		) );
+		$this->assertNotWPError( $map_data );
+		$this->assertSame( 'autofocusonfocusalert1', $map_data['name'] );
+
+		$map_data = GeoMashup::build_map_data( array( 'map_content' => 'global', 'load_empty_map' => 'true', 'name' => '"\'' ) );
+		$this->assertArrayNotHasKey( 'name', $map_data );
+	}
+
+	/**
+	 * Security: for_map must match the sanitized map name, and is limited
+	 * to the same characters.
+	 */
+	function test_for_map_is_sanitized() {
+		$payload = '" autofocus onfocus="alert(1)';
+		$this->assertSame(
+			'<div id="autofocusonfocusalert1-visible-list"></div>',
+			GeoMashup::visible_posts_list( array( 'for_map' => $payload ) )
+		);
+		$this->assertSame(
+			'<div id="autofocusonfocusalert1-post"></div>',
+			GeoMashup::full_post( array( 'for_map' => $payload ) )
+		);
+		$this->assertStringContainsString(
+			'id="autofocusonfocusalert1-legend"',
+			GeoMashup::term_legend( array( 'for_map' => $payload ) )
+		);
+		$this->assertSame(
+			'<div id="gm-map-1-visible-list"></div>',
+			GeoMashup::visible_posts_list( array( 'for_map' => '"<>' ) )
+		);
 	}
 
 	/**
@@ -1037,7 +1102,7 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 
 		$this->assertStringContainsString( 'onclick=', $content );
 		$this->assertStringNotContainsString( $malicious_name, $content );
-		$this->assertStringContainsString( esc_attr( esc_js( $malicious_name ) ), $content );
+		$this->assertStringContainsString( '&#039;xalertdocumentdomain&#039;', $content );
 	}
 
 	/**

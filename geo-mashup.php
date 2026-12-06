@@ -1068,6 +1068,18 @@ class GeoMashup {
 			}
 		}
 
+		// The map name is used in element ids and markup by the map frame's
+		// JavaScript, so only identifier characters may come from a request
+		// or shortcode.
+		if ( isset( $query['name'] ) ) {
+			$name = self::sanitize_map_name( $query['name'] );
+			if ( '' === $name ) {
+				unset( $query['name'] );
+			} else {
+				$query['name'] = $name;
+			}
+		}
+
 		$defaults = array(
 			'map_api' => $geo_mashup_options->get( 'overall', 'map_api' )
 		);
@@ -1219,6 +1231,24 @@ class GeoMashup {
 		// to point at uploaded KML. esc_url_raw() has already removed the
 		// characters that could make it markup instead of a path.
 		return $url;
+	}
+
+	/**
+	 * Validate a map name from an untrusted source.
+	 *
+	 * A map name becomes the iframe name, part of element ids on the page,
+	 * and is used by the map frame's JavaScript to find and fill those
+	 * elements, so it is limited to the characters an id needs.
+	 *
+	 * @since 1.13.28
+	 * @param mixed $name An untrusted map name.
+	 * @return string The name with unsafe characters removed, possibly ''.
+	 */
+	public static function sanitize_map_name( $name ) {
+		if ( ! is_scalar( $name ) ) {
+			return '';
+		}
+		return preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $name );
 	}
 
 	/**
@@ -1538,8 +1568,8 @@ class GeoMashup {
 	public static function full_post($args = null) {
 		$args = wp_parse_args($args);
 		$for_map = 'gm';
-		if ( !empty( $args['for_map'] ) ) {
-			$for_map = $args['for_map'];
+		if ( !empty( $args['for_map'] ) && '' !== self::sanitize_map_name( $args['for_map'] ) ) {
+			$for_map = self::sanitize_map_name( $args['for_map'] );
 		}
 		// It's nice if click-to-load works in the full post display
 		self::$add_loader_script = true;
@@ -1589,8 +1619,8 @@ class GeoMashup {
 		$args = wp_parse_args($args);
 
 		$id = 'gm-map-1';
-		if ( !empty( $args['for_map'] ) ) {
-			$id = $args['for_map'];
+		if ( !empty( $args['for_map'] ) && '' !== self::sanitize_map_name( $args['for_map'] ) ) {
+			$id = self::sanitize_map_name( $args['for_map'] );
 		}
 
 		if ( !empty( $args['taxonomy'] ) ) {
@@ -2024,8 +2054,8 @@ class GeoMashup {
 		$list_html = '';
 
 		$for_map = 'gm-map-1';
-		if ( !empty( $args['for_map'] ) ) {
-			$for_map = $args['for_map'];
+		if ( !empty( $args['for_map'] ) && '' !== self::sanitize_map_name( $args['for_map'] ) ) {
+			$for_map = self::sanitize_map_name( $args['for_map'] );
 		}
 		if ( !empty( $args['heading_text'] ) ) {
 			$tag_names = array( 'h2' );

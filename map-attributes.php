@@ -36,7 +36,13 @@ class GeoMashupMapAttributes {
 
 		$this->values = wp_parse_args( $values );
 
-		if ( ! isset( $this->values['name'] ) ) {
+		if ( isset( $this->values['name'] ) ) {
+			// The name ends up in element ids and frame markup, so keep only
+			// identifier characters.
+			$this->values['name'] = GeoMashup::sanitize_map_name( $this->values['name'] );
+		}
+
+		if ( ! isset( $this->values['name'] ) || '' === $this->values['name'] ) {
 			$this->values['name'] = 'gm-map-' . self::$map_number;
 			self::$map_number ++;
 		}
