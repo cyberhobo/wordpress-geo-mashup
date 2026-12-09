@@ -492,7 +492,72 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 
 		$this->assertStringContainsString( '<iframe', $content );
 		$this->assertStringNotContainsString( 'onload="alert', $content );
-		$this->assertStringContainsString( esc_attr( $malicious_name ), $content );
+		$this->assertStringNotContainsString( '&quot;', $content );
+		$this->assertStringContainsString( '<iframe name="xonloadalertdocumentdomain"', $content );
+	}
+
+	/**
+	 * Security: the map name reaches the map frame's JavaScript, which uses
+	 * it in element ids and in the visible list markup, so only identifier
+	 * characters may remain.
+	 *
+	 * @dataProvider provide_map_names
+	 */
+	function test_sanitize_map_name( $name, $expected ) {
+		$this->assertSame( $expected, GeoMashup::sanitize_map_name( $name ) );
+	}
+
+	function provide_map_names() {
+		return array(
+			'default name' => array( 'gm-map-1', 'gm-map-1' ),
+			'underscores' => array( 'my_map_2', 'my_map_2' ),
+			'event handler payload' => array( '" autofocus onfocus="alert(1)', 'autofocusonfocusalert1' ),
+			'single quote breakout' => array( "x'];alert(1);//", 'xalert1' ),
+			'only unsafe characters' => array( '"<>\'', '' ),
+			'array' => array( array( 'x' ), '' ),
+		);
+	}
+
+	function test_map_name_falls_back_when_nothing_safe_remains() {
+		$html = GeoMashup::map( array( 'load_empty_map' => 'true', 'name' => '"\'<>' ) );
+		$this->assertMatchesRegularExpression( '/<iframe name="gm-map-\d+"/', $html );
+	}
+
+	function test_build_map_data_sanitizes_name() {
+		$map_data = GeoMashup::build_map_data( array(
+			'map_content' => 'global',
+			'load_empty_map' => 'true',
+			'name' => '" autofocus onfocus="alert(1)',
+		) );
+		$this->assertNotWPError( $map_data );
+		$this->assertSame( 'autofocusonfocusalert1', $map_data['name'] );
+
+		$map_data = GeoMashup::build_map_data( array( 'map_content' => 'global', 'load_empty_map' => 'true', 'name' => '"\'' ) );
+		$this->assertArrayNotHasKey( 'name', $map_data );
+	}
+
+	/**
+	 * Security: for_map must match the sanitized map name, and is limited
+	 * to the same characters.
+	 */
+	function test_for_map_is_sanitized() {
+		$payload = '" autofocus onfocus="alert(1)';
+		$this->assertSame(
+			'<div id="autofocusonfocusalert1-visible-list"></div>',
+			GeoMashup::visible_posts_list( array( 'for_map' => $payload ) )
+		);
+		$this->assertSame(
+			'<div id="autofocusonfocusalert1-post"></div>',
+			GeoMashup::full_post( array( 'for_map' => $payload ) )
+		);
+		$this->assertStringContainsString(
+			'id="autofocusonfocusalert1-legend"',
+			GeoMashup::term_legend( array( 'for_map' => $payload ) )
+		);
+		$this->assertSame(
+			'<div id="gm-map-1-visible-list"></div>',
+			GeoMashup::visible_posts_list( array( 'for_map' => '"<>' ) )
+		);
 	}
 
 	/**
@@ -756,7 +821,136 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 			'load_kml=' . rawurlencode( 'https://example.com/trails.kml' )
 		);
 
-		$this->assertStringContainsString( 'load_kml=https://example.com/trails.kml', $content );
+		// The value is URL-encoded in the iframe URL.
+		$this->assertStringContainsString( 'load_kml=' . urlencode( 'https://example.com/trails.kml' ), $content );
+	}
+
+	/**
+	 * A KML URL with its own query string is vetted separately, so it must
+	 * survive the check that drops query string syntax from other values,
+	 * and arrive intact as a single encoded parameter.
+	 */
+	function test_query_string_load_kml_keeps_its_own_query() {
+		$kml_url = 'https://example.com/kml.php?id=1&v=2';
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'load_kml=' . rawurlencode( $kml_url )
+		);
+
+		$this->assertStringContainsString( 'load_kml=' . urlencode( $kml_url ), $content );
+		$this->assertStringNotContainsString( '&amp;v=2', $content );
+	}
+
+	/**
+	 * Security: whitelisted query string values are percent-decoded and copied
+	 * into the map iframe URL, so a value carrying &, = or [ ] could add
+	 * parameters to the frame request (a second map_data_key forcing the
+	 * frame to rebuild from the request, plus term_properties holding markup
+	 * that the term legend wrote into the page).
+	 */
+	function test_query_string_value_cannot_inject_frame_parameters() {
+		$carrier = 'auto&map_data_key=INVALIDKEY&map_content=global'
+			. '&term_properties[category][label]=Places'
+			. '&term_properties[category][terms][2][name]=<img src=x onerror=alert(1)>';
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'zoom=' . rawurlencode( $carrier ) . '&height=' . rawurlencode( '300&check_all_label=<b>x</b>' )
+		);
+
+		$this->assertStringContainsString( '<iframe', $content );
+		$this->assertStringNotContainsString( 'INVALIDKEY', $content );
+		$this->assertStringNotContainsString( 'term_properties', $content );
+		$this->assertStringNotContainsString( 'check_all_label', $content );
+		$this->assertStringNotContainsString( 'onerror', $content );
+		$this->assertSame( 1, substr_count( $content, 'map_data_key=' ) );
+	}
+
+	/**
+	 * Array values (zoom[]=...) are not valid for any whitelisted parameter.
+	 */
+	function test_query_string_array_value_is_dropped() {
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'zoom[term_properties]=x'
+		);
+
+		$this->assertStringContainsString( '<iframe', $content );
+		$this->assertStringNotContainsString( 'zoom', $content );
+	}
+
+	/**
+	 * Plain whitelisted values must still reach the map iframe.
+	 */
+	function test_query_string_plain_value_is_kept() {
+		$content = $this->map_content_for_query_string(
+			'[geo_mashup_map map_content=global load_empty_map=true]',
+			'zoom=7'
+		);
+
+		$this->assertStringContainsString( 'zoom=7', $content );
+	}
+
+	/**
+	 * Security: build_home_url() must URL-encode values, so a value can never
+	 * add parameters to the URL it builds.
+	 */
+	function test_build_home_url_encodes_values() {
+		$url = GeoMashup::build_home_url( array( 'zoom' => 'auto&map_data_key=x&a[b]=c' ) );
+		$url_parts = parse_url( htmlspecialchars_decode( $url ) );
+		$parsed_args = wp_parse_args( $url_parts['query'] );
+
+		$this->assertSame( array( 'zoom' => 'auto&map_data_key=x&a[b]=c' ), array_diff_key( $parsed_args, array( 'lang' => 1 ) ) );
+	}
+
+	/**
+	 * Security: term data is built from the database, so build_map_data()
+	 * must drop any supplied by a request or shortcode.
+	 */
+	function test_build_map_data_strips_term_data() {
+		$map_data = GeoMashup::build_map_data( array(
+			'map_content' => 'global',
+			'load_empty_map' => 'true',
+			'term_properties' => array( 'category' => array( 'label' => '<b>x</b>', 'terms' => array() ) ),
+			'check_all_label' => '<img src=x onerror=alert(1)>',
+		) );
+
+		$this->assertNotWPError( $map_data );
+		$this->assertArrayNotHasKey( 'term_properties', $map_data );
+		$this->assertArrayNotHasKey( 'check_all_label', $map_data );
+	}
+
+	/**
+	 * Security: the frame rebuilds its map data from $_GET when no cached
+	 * data is found, so supplied term data must be replaced with term data
+	 * built from the database. Term names are sent as plain text, since
+	 * taxonomy.js writes them with .text().
+	 */
+	function test_add_term_properties_ignores_supplied_term_data() {
+		require_once GEO_MASHUP_DIR_PATH . '/render-map.php';
+
+		$term = self::factory()->category->create_and_get( array( 'name' => 'Tom\'s & Co' ) );
+
+		$map_data = array(
+			'map_content' => 'global',
+			'include_taxonomies' => array( 'category' ),
+			'term_properties' => array(
+				'category' => array(
+					'label' => 'Places',
+					'terms' => array( $term->term_id => array( 'name' => '<img src=x onerror=alert(1)>' ) ),
+				),
+			),
+			'check_all_label' => '<img src=x onerror=alert(1)>',
+		);
+
+		$method = new ReflectionMethod( 'GeoMashupRenderMap', 'add_term_properties' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+		$method->invokeArgs( null, array( &$map_data ) );
+
+		$this->assertSame( 'Check/Uncheck All', $map_data['check_all_label'] );
+		$this->assertSame( get_taxonomy( 'category' )->label, $map_data['term_properties']['category']['label'] );
+		$this->assertSame( "Tom's & Co", $map_data['term_properties']['category']['terms'][ $term->term_id ]['name'] );
 	}
 
 	/**
@@ -908,7 +1102,7 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 
 		$this->assertStringContainsString( 'onclick=', $content );
 		$this->assertStringNotContainsString( $malicious_name, $content );
-		$this->assertStringContainsString( esc_attr( esc_js( $malicious_name ) ), $content );
+		$this->assertStringContainsString( '&#039;xalertdocumentdomain&#039;', $content );
 	}
 
 	/**
@@ -930,6 +1124,72 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 		$test_query->the_post();
 		$this->assertStringContainsString( 'Reno, NV', apply_filters( 'the_content', get_the_content() ) );
 		wp_reset_postdata();
+	}
+
+	function test_location_info_escapes_field_values() {
+		$post_id = $this->factory->post->create( array(
+			'post_content' => '[geo_mashup_location_info fields="address,locality_name"]',
+		) );
+		$payload = '<img src=x onerror=alert(document.cookie)>';
+		$location = $this->get_nv_test_location();
+		$location->address = $payload;
+		$location->locality_name = '"><script>alert(1)</script>';
+		GeoMashupDB::set_object_location( 'post', $post_id, $location, false );
+
+		$info = GeoMashup::location_info( array( 'object_name' => 'post', 'object_id' => $post_id ) );
+		$this->assertStringNotContainsString( '<img', $info );
+		$this->assertStringNotContainsString( '<script', $info );
+		$this->assertStringContainsString( '&lt;img src=x onerror=alert(document.cookie)&gt;', $info );
+
+		$test_query = new WP_Query( array( 'p' => $post_id ) );
+		$test_query->the_post();
+		$content = apply_filters( 'the_content', get_the_content() );
+		wp_reset_postdata();
+		$this->assertStringNotContainsString( $payload, $content );
+		$this->assertStringNotContainsString( '<script', $content );
+	}
+
+	function test_save_location_shortcode_attributes_are_sanitized() {
+		// Keep the reverse geocoding a location save attempts off the network
+		$this->data->geocode_urls = array();
+		$this->add_filter( 'pre_http_request', array( $this, 'mock_geocode_request' ), 10, 3 );
+
+		$other_post_id = $this->factory->post->create();
+		$other_location_id = GeoMashupDB::set_object_location( 'post', $other_post_id, $this->get_nv_test_location(), false );
+		$this->assertIsNumeric( $other_location_id );
+
+		// Saving as a user without kses filtering, as XML-RPC does when kses runs after the
+		// inline location is extracted.
+		$post_id = $this->factory->post->create( array(
+			'post_content' => '[geo_mashup_save_location lat="1.5" lng="2.5"' .
+				' address="<img src=x onerror=alert(document.cookie)>"' .
+				' saved_name="<b onmouseover=alert(1)>Spot</b>"' .
+				' country_code="us<x>" id="' . $other_location_id . '" set_null="address"]Body',
+		) );
+
+		$this->assertEquals( 'Body', get_post( $post_id )->post_content );
+		$location = GeoMashupDB::get_object_location( 'post', $post_id );
+		$this->assertNotEmpty( $location );
+		$this->assertNotEquals( $other_location_id, $location->id );
+		$this->assertEqualsWithDelta( 1.5, $location->lat, self::DELTA );
+		$this->assertEqualsWithDelta( 2.5, $location->lng, self::DELTA );
+		$this->assertStringNotContainsString( '<', (string) $location->address );
+		$this->assertStringNotContainsString( '<', $location->saved_name );
+		$this->assertEquals( 'Spot', $location->saved_name );
+		$this->assertEquals( 'US', $location->country_code );
+
+		$other_location = GeoMashupDB::get_object_location( 'post', $other_post_id );
+		$this->assertEqualsWithDelta( 40, $other_location->lat, self::DELTA );
+		$this->assertEmpty( $other_location->saved_name );
+	}
+
+	function test_save_location_shortcode_requires_numeric_coordinates() {
+		$post_id = $this->factory->post->create( array(
+			'post_content' => '[geo_mashup_save_location lat="1.5" lng="abc"]Body',
+		) );
+
+		$this->assertEmpty( GeoMashupDB::get_object_location( 'post', $post_id ) );
+		$this->assertStringContainsString( 'geo_mashup_save_location', get_post( $post_id )->post_content );
 	}
 
 	/**

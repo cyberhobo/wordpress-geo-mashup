@@ -875,14 +875,21 @@ GeoMashup = {
 			.replace( /'/g, '&#39;' );
 	},
 
+	/**
+	 * Markup for a link that selects an object's marker on this map.
+	 *
+	 * Kept for custom code; the visible list builds its links with DOM methods.
+	 * @param {String} object_id
+	 * @returns {String} Escaped link markup
+	 */
 	objectLinkHtml : function(object_id) {
+		// JSON.stringify makes JavaScript literals, escapeHtml makes them safe in the attribute
 		return ['<a href="#',
-		this.opts.name,
-		'" onclick="frames[\'',
-		this.opts.name,
-		'\'].GeoMashup.clickObjectMarker(',
-		object_id,
-		');">',
+		this.escapeHtml(this.opts.name),
+		'" onclick="',
+		this.escapeHtml('frames[' + JSON.stringify(String(this.opts.name)) +
+			'].GeoMashup.clickObjectMarker(' + JSON.stringify(object_id) + ');'),
+		'">',
 		this.escapeHtml(this.objects[object_id].title),
 		'</a>'].join('');
 	},
@@ -901,7 +908,7 @@ GeoMashup = {
 	 * Recompile the list of objects currently visible on the map.
 	 */
 	updateVisibleList : function() {
-		var list_element, header_element, list_html, list_items, list_titles, list_count = 0;
+		var self = this, list_element, header_element, doc, list, list_objects, list_count = 0;
 
 		if (this.have_parent_access && this.opts.name) {
 			header_element = parent.document.getElementById(this.opts.name + "-visible-list-header");
@@ -911,32 +918,40 @@ GeoMashup = {
 			header_element.style.display = 'block';
 		}
 		if (list_element) {
-			list_html = ['<ul class="gm-visible-list">'];
-			list_items = [];
-			list_titles = [];
+			// Build with DOM methods so no value is ever parsed as markup
+			doc = list_element.ownerDocument;
+			list_objects = [];
 			this.forEach( this.objects, function (object_id, obj) {
 				if ( this.isObjectOn( obj ) && this.isMarkerVisible( obj.marker ) ) {
-					var list_item = [];
-					list_item.push('<li><img src="');
-					list_item.push(this.escapeHtml(obj.icon.image));
-					list_item.push('" alt="');
-					list_item.push(this.escapeHtml(obj.title));
-					list_item.push('" />');
-					list_item.push(this.objectLinkHtml(object_id));
-					list_item.push('</li>');
-					list_count += 1;
-					list_items[obj.title] = list_item.join('');
-					list_titles.push(obj.title);
+					list_objects.push( { id: object_id, obj: obj } );
 				}
 			});
-			list_titles.sort();
-			var list_merged = '';
-			list_titles.forEach( function(index, title){
-				list_merged += list_items[index];
+			list_objects.sort( function( a, b ) {
+				var a_title = String( a.obj.title ), b_title = String( b.obj.title );
+				return a_title < b_title ? -1 : ( a_title > b_title ? 1 : 0 );
 			});
-			list_html.push(list_merged);
-			list_html.push('</ul>');
-			list_element.innerHTML = list_html.join('');
+			list = doc.createElement( 'ul' );
+			list.className = 'gm-visible-list';
+			list_objects.forEach( function( item ) {
+				var list_item = doc.createElement( 'li' ),
+					icon = doc.createElement( 'img' ),
+					link = doc.createElement( 'a' );
+				icon.setAttribute( 'src', item.obj.icon.image );
+				icon.setAttribute( 'alt', item.obj.title );
+				link.setAttribute( 'href', '#' + this.opts.name );
+				link.appendChild( doc.createTextNode( item.obj.title ) );
+				link.addEventListener( 'click', function() {
+					self.clickObjectMarker( item.id );
+				} );
+				list_item.appendChild( icon );
+				list_item.appendChild( link );
+				list.appendChild( list_item );
+			}, this );
+			list_count = list_objects.length;
+			while ( list_element.firstChild ) {
+				list_element.removeChild( list_element.firstChild );
+			}
+			list_element.appendChild( list );
 			/**
 			 * The visible posts list was updated.
 			 * @name GeoMashup#updatedVisibleList

@@ -36,7 +36,13 @@ class GeoMashupMapAttributes {
 
 		$this->values = wp_parse_args( $values );
 
-		if ( ! isset( $this->values['name'] ) ) {
+		if ( isset( $this->values['name'] ) ) {
+			// The name ends up in element ids and frame markup, so keep only
+			// identifier characters.
+			$this->values['name'] = GeoMashup::sanitize_map_name( $this->values['name'] );
+		}
+
+		if ( ! isset( $this->values['name'] ) || '' === $this->values['name'] ) {
 			$this->values['name'] = 'gm-map-' . self::$map_number;
 			self::$map_number ++;
 		}
@@ -478,6 +484,18 @@ class GeoMashupMapAttributes {
 		);
 
 		$allowed_parameters = array_intersect_key( wp_parse_args( $_SERVER['QUERY_STRING'] ), array_flip( $whitelist ) );
+
+		// These values are copied into the map iframe URL. Apart from a KML
+		// URL, which is vetted below, none of them legitimately needs query
+		// string syntax, so drop any value that is an array or could carry
+		// extra parameters.
+		foreach ( $allowed_parameters as $name => $value ) {
+			if ( ! is_scalar( $value ) ) {
+				unset( $allowed_parameters[ $name ] );
+			} elseif ( 'load_kml' !== $name && preg_match( '/[&=\[\]]/', (string) $value ) ) {
+				unset( $allowed_parameters[ $name ] );
+			}
+		}
 
 		// A KML overlay URL from the query string is also copied into the map
 		// iframe URL, so vet it here instead of reflecting it back into the

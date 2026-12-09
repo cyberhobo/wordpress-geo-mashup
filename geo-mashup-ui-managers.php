@@ -772,7 +772,9 @@ class GeoMashupPostUIManager extends GeoMashupUIManager {
 		$tag_index = array_search( 'geo_mashup_save_location',  $shortcode_match );
 		if ( $tag_index !== false ) {
 			// There is an inline location - save the attributes
-			$this->inline_location = shortcode_parse_atts( stripslashes( $shortcode_match[$tag_index+1] ) );
+			$this->inline_location = $this->sanitize_inline_location(
+				shortcode_parse_atts( stripslashes( $shortcode_match[$tag_index+1] ) )
+			);
 
 			// If lat and lng are missing, try to geocode based on address
 			$success = false;
@@ -785,7 +787,7 @@ class GeoMashupPostUIManager extends GeoMashupUIManager {
 					sleep( 1 );
 					$success = GeoMashupDB::geocode( $query, $this->inline_location );
 				}
-			} else if ( is_numeric ( $this->inline_location['lat'] ) and is_numeric( $this->inline_location['lng'] ) ) {
+			} else if ( isset( $this->inline_location['lat'], $this->inline_location['lng'] ) ) {
 				// lat and lng were supplied
 				$success = true;
 			}
@@ -800,6 +802,54 @@ class GeoMashupPostUIManager extends GeoMashupUIManager {
 			}
 		}
 		return $content;
+	}
+
+	/**
+	 * Keep only known location fields from save location shortcode attributes, sanitized.
+	 *
+	 * The attributes come from post content, which kses does not always see before
+	 * this filter removes the shortcode, so they get the same treatment as posted
+	 * location form fields. Coordinates must be numeric, and an id or set_null
+	 * attribute is dropped so a shortcode can't target another location record.
+	 *
+	 * @since 1.13.28
+	 *
+	 * @param array|string $atts Attributes from shortcode_parse_atts().
+	 * @return array Sanitized location fields.
+	 */
+	private function sanitize_inline_location( $atts ) {
+		$location = array();
+		if ( ! is_array( $atts ) ) {
+			return $location;
+		}
+
+		foreach ( array( 'lat', 'lng' ) as $coordinate ) {
+			if ( isset( $atts[ $coordinate ] ) && is_numeric( $atts[ $coordinate ] ) ) {
+				$location[ $coordinate ] = (float) $atts[ $coordinate ];
+			}
+		}
+
+		$text_fields = array(
+			'saved_name',
+			'geoname',
+			'address',
+			'postal_code',
+			'admin_code',
+			'sub_admin_code',
+			'locality_name',
+			'geo_date',
+		);
+		foreach ( $text_fields as $field ) {
+			if ( isset( $atts[ $field ] ) && is_string( $atts[ $field ] ) ) {
+				$location[ $field ] = sanitize_text_field( $atts[ $field ] );
+			}
+		}
+
+		if ( isset( $atts['country_code'] ) && is_string( $atts['country_code'] ) ) {
+			$location['country_code'] = substr( preg_replace( '/[^A-Z]/', '', strtoupper( $atts['country_code'] ) ), 0, 2 );
+		}
+
+		return $location;
 	}
 
 	/**

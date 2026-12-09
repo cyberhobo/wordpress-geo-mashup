@@ -9,3 +9,5 @@ tmp/
 .claude/settings.local.json
 test-results/
 playwright-report/
+/geo-mashup-*-rc.zip
+/geo-mashup/

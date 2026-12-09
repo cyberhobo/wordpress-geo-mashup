@@ -3,7 +3,7 @@
 Plugin Name: Geo Mashup
 Plugin URI: https://wordpress.org/plugins/geo-mashup/
 Description: Save location for posts and pages, or even users and comments. Display these locations on Google, Leaflet, and OSM maps. Make WordPress into your GeoCMS.
-Version: 1.13.27
+Version: 1.13.28
 Author: Dylan Kuhn
 Text Domain: GeoMashup
 Domain Path: /lang
@@ -256,7 +256,7 @@ class GeoMashup {
 		define('GEO_MASHUP_DIRECTORY', dirname( GEO_MASHUP_PLUGIN_NAME ) );
 		define('GEO_MASHUP_URL_PATH', trim( plugin_dir_url( __FILE__ ), '/' ) );
 		define('GEO_MASHUP_MAX_ZOOM', 20);
-		define('GEO_MASHUP_VERSION', '1.13.27');
+		define('GEO_MASHUP_VERSION', '1.13.28');
 		define('GEO_MASHUP_DB_VERSION', '1.3');
 	}
 
@@ -1037,7 +1037,9 @@ class GeoMashup {
 		// These are always computed server side below - a request (or a
 		// malicious shortcode attribute) must never be able to supply them,
 		// since they end up in JavaScript as trusted URLs.
-		foreach ( array( 'ajaxurl', 'siteurl', 'url_path', 'template_url_path', 'custom_url_path' ) as $reserved_key ) {
+		// The same goes for term data, which is built from the database
+		// when the map frame renders.
+		foreach ( array( 'ajaxurl', 'siteurl', 'url_path', 'template_url_path', 'custom_url_path', 'term_properties', 'check_all_label' ) as $reserved_key ) {
 			unset( $query[ $reserved_key ] );
 		}
 
@@ -1063,6 +1065,18 @@ class GeoMashup {
 				unset( $query['marker_default_color'] );
 			} else {
 				$query['marker_default_color'] = $marker_default_color;
+			}
+		}
+
+		// The map name is used in element ids and markup by the map frame's
+		// JavaScript, so only identifier characters may come from a request
+		// or shortcode.
+		if ( isset( $query['name'] ) ) {
+			$name = self::sanitize_map_name( $query['name'] );
+			if ( '' === $name ) {
+				unset( $query['name'] );
+			} else {
+				$query['name'] = $name;
 			}
 		}
 
@@ -1220,6 +1234,24 @@ class GeoMashup {
 	}
 
 	/**
+	 * Validate a map name from an untrusted source.
+	 *
+	 * A map name becomes the iframe name, part of element ids on the page,
+	 * and is used by the map frame's JavaScript to find and fill those
+	 * elements, so it is limited to the characters an id needs.
+	 *
+	 * @since 1.13.28
+	 * @param mixed $name An untrusted map name.
+	 * @return string The name with unsafe characters removed, possibly ''.
+	 */
+	public static function sanitize_map_name( $name ) {
+		if ( ! is_scalar( $name ) ) {
+			return '';
+		}
+		return preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $name );
+	}
+
+	/**
 	 * Validate a marker color name from an untrusted source.
 	 *
 	 * The name becomes part of a marker icon image URL (mm_36_<color>.png),
@@ -1268,7 +1300,9 @@ class GeoMashup {
 		}
 
 		if ( !empty( $query ) ) {
-			$home_url = htmlspecialchars( add_query_arg( $query, $home_url ) );
+			// add_query_arg() does not encode values, so a value containing
+			// & or = would otherwise add parameters to the URL.
+			$home_url = htmlspecialchars( add_query_arg( urlencode_deep( $query ), $home_url ) );
 		}
 
 		return $home_url;
@@ -1534,8 +1568,8 @@ class GeoMashup {
 	public static function full_post($args = null) {
 		$args = wp_parse_args($args);
 		$for_map = 'gm';
-		if ( !empty( $args['for_map'] ) ) {
-			$for_map = $args['for_map'];
+		if ( !empty( $args['for_map'] ) && '' !== self::sanitize_map_name( $args['for_map'] ) ) {
+			$for_map = self::sanitize_map_name( $args['for_map'] );
 		}
 		// It's nice if click-to-load works in the full post display
 		self::$add_loader_script = true;
@@ -1585,8 +1619,8 @@ class GeoMashup {
 		$args = wp_parse_args($args);
 
 		$id = 'gm-map-1';
-		if ( !empty( $args['for_map'] ) ) {
-			$id = $args['for_map'];
+		if ( !empty( $args['for_map'] ) && '' !== self::sanitize_map_name( $args['for_map'] ) ) {
+			$id = self::sanitize_map_name( $args['for_map'] );
 		}
 
 		if ( !empty( $args['taxonomy'] ) ) {
@@ -1896,13 +1930,15 @@ class GeoMashup {
 			$values = array();
 			foreach( $fields as $field ) {
 				if ( isset( $location[ $field ] ) ) {
-					$values[] = $location[ $field ];
+					$values[] = esc_html( $location[ $field ] );
 				} else if ( 'country_name' === $field ) {
-					$values[] = GeoMashupDB::get_administrative_name( $location['country_code'] );
+					$values[] = esc_html( GeoMashupDB::get_administrative_name( $location['country_code'] ) );
 				} else if ( 'admin_name' === $field ) {
-					$values[] = GeoMashupDB::get_administrative_name(
-						$location['country_code'],
-						$location['admin_code']
+					$values[] = esc_html(
+						GeoMashupDB::get_administrative_name(
+							$location['country_code'],
+							$location['admin_code']
+						)
 					);
 				} else {
 					$values[] = '';
@@ -2020,8 +2056,8 @@ class GeoMashup {
 		$list_html = '';
 
 		$for_map = 'gm-map-1';
-		if ( !empty( $args['for_map'] ) ) {
-			$for_map = $args['for_map'];
+		if ( !empty( $args['for_map'] ) && '' !== self::sanitize_map_name( $args['for_map'] ) ) {
+			$for_map = self::sanitize_map_name( $args['for_map'] );
 		}
 		if ( !empty( $args['heading_text'] ) ) {
 			$tag_names = array( 'h2' );
