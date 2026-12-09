@@ -1150,6 +1150,10 @@ class GeoMashup_Unit_Tests extends GeoMashupTestCase {
 	}
 
 	function test_save_location_shortcode_attributes_are_sanitized() {
+		// Keep the reverse geocoding a location save attempts off the network
+		$this->data->geocode_urls = array();
+		$this->add_filter( 'pre_http_request', array( $this, 'mock_geocode_request' ), 10, 3 );
+
 		$other_post_id = $this->factory->post->create();
 		$other_location_id = GeoMashupDB::set_object_location( 'post', $other_post_id, $this->get_nv_test_location(), false );
 		$this->assertIsNumeric( $other_location_id );
