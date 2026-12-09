@@ -60,6 +60,8 @@ Do not invent changelog text beyond what the user described; tidy wording only.
 8. **Tag:** `git tag <version> && git push $REPO <version>` (push only that tag, not `--tags`).
    Then watch the "Deploy to WordPress.org" workflow run for the tag and report its result.
 9. **Back to develop:** `git checkout develop && git merge master && git push $REPO develop`.
+10. **Delete the release branch:** `git branch -d release/<version> && git push $REPO --delete release/<version>`.
+    Use `-d`, not `-D`: it refuses if the branch isn't fully merged, which means something went wrong above.
 
 ## Finish
 

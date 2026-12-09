@@ -18,3 +18,4 @@ If any step fails, fix before continuing, repeating any necessary prior steps.
 	1. Merge `git checkout master; git merge --no-ff release/<version>; git push`
     1. Tag and push `git tag <version>; git push --tags`. A GitHub action will deploy to wordpress.org.
     1. Merge back to develop `git co develop; git merge master; git push`
+    1. Delete the release branch `git branch -d release/<version>; git push origin --delete release/<version>`
