@@ -3,8 +3,8 @@ Contributors: cyberhobo, freemius
 Donate Link:
 Tags: maps, google maps, mapping, geo, geocms
 Requires at least: 3.7
-Tested up to: 7.1.5
-Stable tag: 1.13.27
+Tested up to: 7.2
+Stable tag: 1.13.28
 License: GPL2+
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -68,6 +68,9 @@ of all your content, including geographic data.
 
 Thanks for security reports to:
 
+* [sting8k](https://patchstack.com/database/researchers/bf6022d0-89f6-43de-8d27-554fb4aea012)
+* [AndrewN](https://patchstack.com/database/researchers/829bdcd3-7e29-4e33-b6f8-df2849b1be4d)
+* [Wordfence PRISM](https://www.wordfence.com/threat-intel/vulnerabilities/researchers/prism)
 * [ytaero](https://patchstack.com/database/researchers/5b159b6f-b810-4a21-85d5-cc1b85eb8ed0)
 * [Phạm Khắc Sang](https://patchstack.com/database/researchers/c1b89b9b-5710-4382-9bde-4ff99ac43980)
 * [Santh](https://patchstack.com/database/researchers/4cd974a2-649f-492c-87a9-900f357105e4)
@@ -98,6 +101,9 @@ The Patchstack team help validate, triage and handle any security vulnerabilitie
 GeoMashup supports [standard WordPress plugin installation].
 
 == Upgrade Notice ==
+
+= 1.13.28 =
+This version includes a security update.  Upgrade immediately.
 
 = 1.13.27 =
 This version includes a security update.  Upgrade immediately.
@@ -145,6 +151,10 @@ This version fixes a security related bug.  Upgrade immediately.
 This version fixes a security related bug.  Upgrade immediately.
 
 == Change Log ==
+
+= 1.13.28 Dec 9 2026 =
+
+Security fixes.
 
 = 1.13.27 Nov 27 2026 =
 
